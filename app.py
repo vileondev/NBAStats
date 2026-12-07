@@ -291,7 +291,8 @@ def build_report():
     simple = fit_model(train, test, [best])
     multiple = fit_model(train, test, FEATURES)
     diag = residual_diagnostics(test, multiple)
-    ensure_plots(df, train, test, simple, multiple, corr, diag)
+    if os.environ.get("VERCEL") != "1":
+        ensure_plots(df, train, test, simple, multiple, corr, diag)
 
     dates = pd.to_datetime(df["GAME_DATE"])
     first, last = dates.min(), dates.max()
