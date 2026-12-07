@@ -1,0 +1,387 @@
+{% macro term(value, var) -%}
+  <span class="term">{{ '−' if value < 0 else '+' }} {{ value|abs|br(4) }}·{{ var }}</span>
+{%- endmacro %}
+
+{% macro figure(file, number, caption) -%}
+  <figure class="card">
+    <img src="{{ url_for('static', filename='plots/' ~ file) }}" alt="{{ caption }}">
+    <figcaption><strong>Gráfico {{ number }}.</strong> {{ caption }}</figcaption>
+  </figure>
+{%- endmacro %}
+
+{% set s = simple %}
+{% set m = multiple %}
+{% set top = ranking[0] %}
+{% set simple_level = 'bons' if s.r2 >= 0.8 else ('moderados' if s.r2 >= 0.5 else 'fracos') %}
+{% set improved = m.r2 > s.r2 and m.rmse < s.rmse %}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Predição de PTS na NBA com Regressão Linear</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+
+<aside class="sidebar">
+  <a class="brand" href="#topo">NBA · <span>Regressão</span></a>
+  <nav>
+    <a href="#etapa-1"><b>1</b>Base de dados</a>
+    <a href="#etapa-2"><b>2</b>Análise exploratória</a>
+    <a href="#etapa-3"><b>3</b>Regressão simples</a>
+    <a href="#etapa-4"><b>4</b>Regressão múltipla</a>
+    <a href="#etapa-5"><b>5</b>Avaliação do modelo</a>
+    <a href="#etapa-6"><b>6</b>Visualização</a>
+    <a href="#etapa-7"><b>7</b>Discussão</a>
+  </nav>
+  <button type="button" onclick="window.print()">Imprimir / salvar PDF</button>
+</aside>
+
+<main>
+  <header id="topo">
+    <p class="eyebrow">UFAPE · Bacharelado em Ciência da Computação · Introdução à Computação (2026.2) · Prof. Ryan Azevedo<br>Projeto 1 — 1ª VA</p>
+    <h1>Predição de pontuação (PTS) na NBA com Regressão Linear</h1>
+    <p>Cada linha da base registra o desempenho de uma equipe em um jogo da temporada regular {{ season }} da NBA
+       (de {{ date_first }} a {{ date_last }}): {{ n_games|br(0) }} jogos das {{ n_teams }} franquias, com volume de arremessos,
+       aproveitamento, rebotes, assistências e outras estatísticas.</p>
+    <blockquote>É possível estimar a quantidade de pontos marcados (<code>PTS</code>) por uma equipe da NBA a partir de suas demais estatísticas de desempenho?</blockquote>
+    <div class="cards">
+      <div class="card stat"><span>Registros</span><strong>{{ n_rows|br(0) }}</strong></div>
+      <div class="card stat"><span>Variáveis</span><strong>{{ n_cols }}</strong></div>
+      <div class="card stat"><span>Jogos</span><strong>{{ n_games|br(0) }}</strong><small>temporada {{ season }}</small></div>
+      <div class="card stat"><span>R² do modelo múltiplo</span><strong>{{ m.r2|br(4) }}</strong></div>
+      <div class="card stat"><span>Erro médio (MAE)</span><strong>{{ m.mae|br(2) }}</strong><small>{{ unit }}</small></div>
+    </div>
+  </header>
+
+  <!-- ETAPA 1 -->
+  <section id="etapa-1">
+    <h2><span>Etapa 1</span>Conhecimento e exploração da base de dados</h2>
+    <div class="cards">
+      <div class="card stat"><span>Registros</span><strong>{{ n_rows|br(0) }}</strong></div>
+      <div class="card stat"><span>Variáveis</span><strong>{{ n_cols }}</strong></div>
+      <div class="card stat"><span>Valores ausentes</span><strong>{{ n_missing }}</strong></div>
+      <div class="card stat"><span>Registros duplicados</span><strong>{{ n_duplicates }}</strong></div>
+    </div>
+
+    <h3>Tipos de dados</h3>
+    <p>{% for dtype, count in dtype_counts.items() %}<code>{{ dtype }}</code>: {{ count }} coluna(s){{ ' · ' if not loop.last else '.' }}{% endfor %}</p>
+    <ul class="badges">
+      {% for d in dtypes %}<li class="t-{{ d.dtype }}">{{ d.column }} <em>{{ d.dtype }}</em></li>{% endfor %}
+    </ul>
+
+    <h3>Estatísticas descritivas</h3>
+    <p>Valores de uma equipe em um único jogo; <code>FG_PCT</code> é o aproveitamento de quadra, de 0 a 1.</p>
+    <div class="table-wrap card">
+      <table>
+        <thead><tr><th>Estatística</th>{% for c in describe_columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for stat, values in describe_rows %}
+          <tr><th>{{ stat }}</th>
+            {% for v in values %}<td>{{ v|br(0 if stat == 'count' else (3 if describe_columns[loop.index0] == 'FG_PCT' else 2)) }}</td>{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Seleção das variáveis</h3>
+    <p>A variável dependente é <code>PTS</code>. As preditoras descrevem volume, eficiência e posse de bola:
+       {% for f in features %}<code>{{ f }}</code> ({{ names[f]|lower }}){{ ', ' if not loop.last else '.' }}{% endfor %}</p>
+    <div class="note">
+      <strong>Por que <code>FGM</code>, <code>FG3M</code> e <code>FTM</code> ficaram de fora.</strong>
+      A pontuação é uma identidade contábil:
+      <div class="equation">PTS = 2·(FGM − FG3M) + 3·FG3M + FTM</div>
+      Usar as três juntas faria o modelo apenas refazer essa soma (R² ≈ 1), sem informação estatística nova.
+      {% if identity_error is not none %}Na própria base, a maior diferença entre <code>PTS</code> e a identidade é de {{ identity_error|br(2) }} ponto(s).{% endif %}
+    </div>
+  </section>
+
+  <!-- ETAPA 2 -->
+  <section id="etapa-2">
+    <h2><span>Etapa 2</span>Análise exploratória e visualização</h2>
+    {{ figure('01_histogramas.png', 1, 'Histogramas com curva de densidade (KDE) das principais variáveis.') }}
+    {{ figure('02_scatter_eda.png', 2, 'Dispersão de cada variável explicativa contra PTS.') }}
+    {{ figure('03_matriz_correlacao.png', 3, 'Correlação de Pearson entre PTS e as variáveis selecionadas.') }}
+
+    <h3>Ranking de associação com PTS</h3>
+    <div class="table-wrap card">
+      <table>
+        <thead><tr><th>Posição</th><th class="left">Variável</th><th>r de Pearson</th><th>r²</th><th class="left">Intensidade</th></tr></thead>
+        <tbody>
+          {% for item in ranking %}
+          <tr class="{{ 'highlight' if loop.first }}">
+            <td>{{ loop.index }}º</td>
+            <td class="left"><code>{{ item.var }}</code> · {{ item.name }}</td>
+            <td>{{ item.r|br(3) }}</td>
+            <td>{{ item.r2|br(3) }}</td>
+            <td class="left">{{ 'forte' if item.r|abs >= 0.7 else ('moderada' if item.r|abs >= 0.4 else 'fraca') }},
+                {{ 'positiva' if item.r >= 0 else 'negativa' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p><code>{{ top.var }}</code> ({{ top.name|lower }}) é a variável com maior associação linear com <code>PTS</code>
+       (r = {{ top.r|br(3) }}), seguida de <code>{{ ranking[1].var }}</code> (r = {{ ranking[1].r|br(3) }}) e
+       <code>{{ ranking[2].var }}</code> (r = {{ ranking[2].r|br(3) }}). Correlação mede associação, não causa:
+       o ritmo e o andamento de cada partida movem várias dessas estatísticas ao mesmo tempo.</p>
+  </section>
+
+  <!-- ETAPA 3 -->
+  <section id="etapa-3">
+    <h2><span>Etapa 3</span>Regressão linear simples</h2>
+    <p>A preditora é <code>{{ best }}</code>, escolhida automaticamente por ter a maior correlação absoluta com <code>PTS</code>
+       entre as variáveis candidatas (r = {{ top.r|br(3) }}). Treino e teste usam a mesma divisão
+       {{ 100 - test_pct }}/{{ test_pct }} (<code>random_state={{ random_state }}</code>) do modelo múltiplo.</p>
+
+    <div class="equation big">PTŜ = {{ s.intercept|br(4) }} {{ term(s.coefs[best], best) }}</div>
+
+    <div class="cards">
+      <div class="card stat"><span>Intercepto β₀</span><strong>{{ s.intercept|br(4) }}</strong></div>
+      <div class="card stat"><span>Coeficiente angular β₁</span><strong>{{ s.coefs[best]|br(4) }}</strong></div>
+      <div class="card stat"><span>R² (teste)</span><strong>{{ s.r2|br(4) }}</strong></div>
+      <div class="card stat"><span>MAE</span><strong>{{ s.mae|br(2) }}</strong></div>
+      <div class="card stat"><span>MSE</span><strong>{{ s.mse|br(2) }}</strong></div>
+      <div class="card stat"><span>RMSE</span><strong>{{ s.rmse|br(2) }}</strong></div>
+    </div>
+
+    {{ figure('04_regressao_simples.png', 4, 'Dados reais e reta de regressão ajustada no conjunto de treino.') }}
+
+    <div class="note">
+      <strong>Interpretação do coeficiente angular.</strong>
+      {% if best == 'FG_PCT' %}
+        A cada +1 ponto percentual em <code>FG_PCT</code> (por exemplo, de 46% para 47%), a pontuação esperada
+        {{ 'aumenta' if s.coefs[best] >= 0 else 'diminui' }} {{ (s.coefs[best] / 100)|abs|br(2) }} {{ unit }}.
+      {% else %}
+        A cada +1 unidade em <code>{{ best }}</code> ({{ names[best]|lower }}), a pontuação esperada
+        {{ 'aumenta' if s.coefs[best] >= 0 else 'diminui' }} {{ s.coefs[best]|abs|br(3) }} {{ unit }}.
+      {% endif %}
+      O intercepto é o ponto onde a reta cruza o eixo vertical; como nenhuma equipe tem
+      <code>{{ best }}</code> igual a zero, ele não tem leitura esportiva direta.
+    </div>
+  </section>
+
+  <!-- ETAPA 4 -->
+  <section id="etapa-4">
+    <h2><span>Etapa 4</span>Regressão linear múltipla</h2>
+    <p>O modelo combina {{ features|length }} variáveis independentes.</p>
+    <div class="equation">PTŜ = {{ m.intercept|br(4) }} {% for f in features %}{{ term(m.coefs[f], f) }} {% endfor %}</div>
+
+    <div class="table-wrap card">
+      <table>
+        <thead><tr><th class="left">Variável</th><th>Coeficiente βᵢ</th><th class="left">Efeito mantendo as demais fixas</th><th class="left">Justificativa esportiva</th></tr></thead>
+        <tbody>
+          <tr><td class="left">Intercepto (β₀)</td><td>{{ m.intercept|br(4) }}</td><td class="left">—</td><td class="left">Constante de ajuste.</td></tr>
+          {% for e in effects %}
+          <tr>
+            <td class="left"><code>{{ e.var }}</code><br><small>{{ e.name }}</small></td>
+            <td>{{ e.coef|br(4) }}</td>
+            <td class="left">{{ e.step }} → {{ '+' if e.effect >= 0 else '−' }}{{ e.effect|abs|br(3) }} ponto(s)</td>
+            <td class="left">{{ e.why }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p>Os coeficientes são <em>parciais</em>: cada um vale com as outras variáveis constantes, por isso o sinal pode
+       diferir do sinal da correlação simples. Eles também não são comparáveis em tamanho, pois as escalas são diferentes.</p>
+
+    <h3>Justificativa estatística</h3>
+    <p>As variáveis cobrem dimensões complementares do ataque (quanto se arremessa, com que precisão, de onde e como a
+       posse é construída ou perdida). Nenhuma delas, isolada ou somada, reproduz <code>PTS</code> exatamente.
+       A escolha se confirma no conjunto de teste, que não participou do ajuste.</p>
+
+    <h3>Simples vs. múltipla (conjunto de teste)</h3>
+    <div class="table-wrap card">
+      <table>
+        <thead><tr><th class="left">Métrica</th><th>Simples (<code>{{ best }}</code>)</th><th>Múltipla ({{ features|length }} variáveis)</th><th>Ganho</th></tr></thead>
+        <tbody>
+          <tr><td class="left">R²</td><td>{{ s.r2|br(4) }}</td><td class="best">{{ m.r2|br(4) }}</td><td>{{ '+' if r2_gain_pp >= 0 }}{{ r2_gain_pp|br(1) }} p.p. de variância explicada</td></tr>
+          <tr><td class="left">MAE</td><td>{{ s.mae|br(2) }}</td><td class="best">{{ m.mae|br(2) }}</td><td>{{ mae_drop|br(1) }}% menor</td></tr>
+          <tr><td class="left">MSE</td><td>{{ s.mse|br(2) }}</td><td class="best">{{ m.mse|br(2) }}</td><td>{{ mse_drop|br(1) }}% menor</td></tr>
+          <tr><td class="left">RMSE</td><td>{{ s.rmse|br(2) }}</td><td class="best">{{ m.rmse|br(2) }}</td><td>{{ rmse_drop|br(1) }}% menor</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ETAPA 5 -->
+  <section id="etapa-5">
+    <h2><span>Etapa 5</span>Avaliação do modelo (treino {{ 100 - test_pct }}% / teste {{ test_pct }}%)</h2>
+    <div class="equation">train_test_split(dados, test_size={{ '%.2f'|format(test_pct / 100) }}, random_state={{ random_state }})</div>
+    <p>São <strong>{{ n_train|br(0) }} amostras de treino</strong> e <strong>{{ n_test|br(0) }} de teste</strong>.
+       O modelo aprende apenas com o treino; o teste simula dados nunca vistos. A semente fixa torna o resultado reproduzível.</p>
+
+    <div class="cards metrics">
+      <div class="card stat">
+        <span>R² · coeficiente de determinação</span>
+        <strong>{{ m.r2|br(4) }}</strong><small>simples: {{ s.r2|br(4) }}</small>
+        <p>Proporção da variância de <code>PTS</code> explicada pelo modelo. Quanto mais perto de 1, melhor.</p>
+      </div>
+      <div class="card stat">
+        <span>MAE · erro absoluto médio</span>
+        <strong>{{ m.mae|br(2) }}</strong><small>simples: {{ s.mae|br(2) }}</small>
+        <p>Média do tamanho dos erros, na mesma unidade do alvo ({{ unit }}).</p>
+      </div>
+      <div class="card stat">
+        <span>MSE · erro quadrático médio</span>
+        <strong>{{ m.mse|br(2) }}</strong><small>simples: {{ s.mse|br(2) }}</small>
+        <p>Média dos erros ao quadrado; penaliza mais os erros grandes.</p>
+      </div>
+      <div class="card stat">
+        <span>RMSE · raiz do erro quadrático</span>
+        <strong>{{ m.rmse|br(2) }}</strong><small>simples: {{ s.rmse|br(2) }}</small>
+        <p>Tamanho típico do erro de previsão, em {{ unit }}.</p>
+      </div>
+    </div>
+    <p>No modelo múltiplo, o R² é {{ m.r2_train|br(4) }} no treino e {{ m.r2|br(4) }} no teste.
+       {% if m.r2_train - m.r2 < 0.05 %}A proximidade entre os dois não indica sobreajuste.
+       {% else %}A queda no teste sugere algum sobreajuste.{% endif %}</p>
+  </section>
+
+  <!-- ETAPA 6 -->
+  <section id="etapa-6">
+    <h2><span>Etapa 6</span>Visualização dos resultados</h2>
+    <p>Galeria com os cinco gráficos obrigatórios do enunciado.</p>
+    {{ figure('01_histogramas.png', 1, 'Histograma das variáveis selecionadas.') }}
+    {{ figure('03_matriz_correlacao.png', 3, 'Matriz de correlação.') }}
+    {{ figure('04_regressao_simples.png', 4, 'Dispersão com reta de regressão.') }}
+    {{ figure('05_reais_vs_previstos.png', 5, 'Valores reais vs. previstos no teste, com a diagonal y = x. Quanto mais perto da linha, menor o erro.') }}
+    {{ figure('06_analise_residuos.png', 6, 'Análise dos resíduos: (a) resíduos vs. previstos; (b) distribuição dos resíduos.') }}
+
+    <div class="note">
+      <strong>Leitura dos resíduos (modelo múltiplo, teste).</strong>
+      Média {{ diag.mean|br(3) }}, desvio padrão {{ diag.std|br(2) }}, assimetria {{ diag.skew|br(2) }} e
+      excesso de curtose {{ diag.kurtosis|br(2) }}; {{ diag.within_2rmse|br(1) }}% dos erros ficam dentro de ±2 RMSE.
+      <ul>
+        <li><strong>Normalidade</strong> (Shapiro-Wilk, p = {{ diag.shapiro_p|br(4) }}):
+          {% if normal_ok %}não há evidência contra a normalidade.
+          {% elif nearly_normal %}o teste rejeita a normalidade exata, mas a forma é próxima da normal (pouca assimetria e curtose).
+          {% else %}os resíduos se afastam de uma distribuição normal.{% endif %}</li>
+        <li><strong>Homocedasticidade</strong> (Breusch-Pagan, p = {{ diag.bp_p|br(4) }}):
+          {% if homo_ok %}não há evidência de que a dispersão dos erros mude com as variáveis.
+          {% else %}há evidência de heterocedasticidade — a dispersão dos erros muda conforme o perfil da equipe.{% endif %}</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ETAPA 7 -->
+  <section id="etapa-7">
+    <h2><span>Etapa 7</span>Discussão e interpretação</h2>
+
+    <article class="card qa">
+      <h3>1. Qual variável apresentou maior associação com a pontuação?</h3>
+      <p><code>{{ top.var }}</code> ({{ top.name|lower }}), com correlação de Pearson r = {{ top.r|br(3) }}
+         (r² = {{ top.r2|br(3) }}), conforme o ranking da Etapa 2.
+         {% if r_fgm is not none %}<code>FGM</code> (cestas convertidas) tem r = {{ r_fgm|br(3) }}, mas ficou fora da comparação
+         por ser parcela direta de <code>PTS</code>.{% endif %}</p>
+    </article>
+
+    <article class="card qa">
+      <h3>2. A Regressão Linear Simples apresentou bons resultados?</h3>
+      <p>Os resultados foram <strong>{{ simple_level }}</strong>: R² = {{ s.r2|br(4) }} e RMSE = {{ s.rmse|br(2) }} {{ unit }}.
+         A reta com <code>{{ best }}</code> captura a tendência geral, mas deixa {{ ((1 - s.r2) * 100)|br(1) }}% da variância
+         de <code>PTS</code> sem explicação.</p>
+    </article>
+
+    <article class="card qa">
+      <h3>3. A Regressão Linear Múltipla apresentou resultados melhores?</h3>
+      <p>{% if improved %}<strong>Sim.</strong>{% else %}<strong>Não de forma consistente.</strong>{% endif %}
+         O R² passou de {{ s.r2|br(4) }} para {{ m.r2|br(4) }} ({{ r2_gain_pp|br(1) }} p.p.), o MAE de {{ s.mae|br(2) }}
+         para {{ m.mae|br(2) }} ({{ mae_drop|br(1) }}% menor) e o RMSE de {{ s.rmse|br(2) }} para {{ m.rmse|br(2) }}
+         ({{ rmse_drop|br(1) }}% menor), ao combinar volume de arremessos e eficiência.</p>
+    </article>
+
+    <article class="card qa">
+      <h3>4. O que representa o valor de R² encontrado?</h3>
+      <p>As {{ features|length }} variáveis explicam <strong>{{ (m.r2 * 100)|br(1) }}%</strong> da variabilidade total de
+         <code>PTS</code> no conjunto de teste. Os {{ ((1 - m.r2) * 100)|br(1) }}% restantes se devem a fatores fora do modelo
+         e à parte não linear da relação. R² não é “taxa de acerto” nem prova de causalidade.</p>
+    </article>
+
+    <article class="card qa">
+      <h3>5. Qual foi o erro médio das estimativas?</h3>
+      <p>No modelo múltiplo, <strong>MAE = {{ m.mae|br(2) }}</strong> e <strong>RMSE = {{ m.rmse|br(2) }}</strong>
+         {{ unit }}. Em relação à média de {{ pts_mean|br(1) }}, o MAE equivale a {{ (m.mae / pts_mean * 100)|br(2) }}%.</p>
+    </article>
+
+    <article class="card qa">
+      <h3>6. O modelo apresentou limitações? Quais?</h3>
+      <p>Sim:</p>
+      <ul>
+        <li><strong>Estrutura contábil parcial:</strong> <code>FGA × FG_PCT</code> é igual a <code>FGM</code>. Mesmo sem as
+            cestas convertidas, o modelo recebe quase o necessário para reconstruí-las, o que ajuda a inflar o R².</li>
+        <li><strong>Explicação, não previsão antecipada:</strong> as estatísticas são do mesmo jogo que os pontos;
+            para prever um jogo antes de ele acontecer seria preciso usar dados anteriores.</li>
+        <li><strong>Multicolinearidade:</strong> as estatísticas de basquete se relacionam entre si. O maior fator de inflação
+            da variância (VIF) é o de <code>{{ max_vif[0] }}</code>, {{ max_vif[1]|br(2) }}:
+            {% if max_vif[1] >= 5 %}valor elevado, que torna instável a leitura isolada dos coeficientes.
+            {% else %}nível baixo (abaixo de 5), que não compromete o modelo, mas cada coeficiente ainda depende das demais variáveis presentes.{% endif %}</li>
+        <li><strong>Fatores ausentes:</strong> ritmo de jogo (<code>PACE</code>), lesões, elenco, força dos adversários e mudanças de regra.</li>
+        <li><strong>Uma única temporada:</strong> a base cobre só {{ season }}. O uso da linha de 3 pontos mudou muito ao longo
+            da história, então os coeficientes não devem ser aplicados a outras épocas.</li>
+        <li><strong>Prorrogações:</strong> {{ n_overtime }} linhas têm mais de 240 minutos, o que aumenta o volume de todas as estatísticas.</li>
+        <li><strong>Linhas não totalmente independentes:</strong> cada jogo aparece duas vezes (uma por equipe) e há jogos repetidos
+            da mesma equipe; {{ paired_test }} das {{ n_test }} linhas de teste têm o adversário daquele jogo no treino.</li>
+        <li><strong>Linearidade estrita:</strong> o modelo supõe efeitos aditivos e constantes, mas a pontuação envolve produtos
+            (tentativas × aproveitamento).</li>
+        {% if not homo_ok %}<li><strong>Heterocedasticidade:</strong> a dispersão dos erros não é constante (Etapa 6).</li>{% endif %}
+        {% if not normal_ok %}<li><strong>Resíduos não exatamente normais</strong> (Etapa 6).</li>{% endif %}
+      </ul>
+    </article>
+
+    <article class="card qa">
+      <h3>7. A Regressão Linear foi adequada para o problema investigado?</h3>
+      <p>
+        {% if m.r2 >= 0.8 %}<strong>Sim.</strong> Há uma relação linear aditiva forte entre volume, eficiência ofensiva e pontos:
+          R² = {{ m.r2|br(4) }} e erro médio de {{ m.mae|br(2) }} {{ unit }}.
+        {% elif m.r2 >= 0.5 %}<strong>Parcialmente.</strong> O modelo explica boa parte da variação (R² = {{ m.r2|br(4) }}),
+          mas o erro ainda é relevante.
+        {% else %}<strong>Não.</strong> Com R² = {{ m.r2|br(4) }}, a relação linear explica pouco da variação.{% endif %}
+        Os resíduos têm média {{ diag.mean|br(3) }};
+        {% if normal_ok and homo_ok %}eles são compatíveis com normalidade e variância constante, o que respalda a conclusão.
+        {% else %}há ressalvas nos pressupostos
+          ({{ 'normalidade' if not normal_ok }}{{ ' e ' if not normal_ok and not homo_ok }}{{ 'variância constante' if not homo_ok }}),
+          que não invalidam o uso das estimativas pontuais, mas pedem cautela em intervalos e testes estatísticos.{% endif %}
+        A resposta à pergunta do projeto é que {{ 'é possível' if m.r2 >= 0.8 else 'só é possível com margem considerável de erro' }}
+        estimar <code>PTS</code> a partir das demais estatísticas, dentro das limitações acima.
+      </p>
+    </article>
+  </section>
+
+  <footer>Gerado com Python, Flask, Pandas, scikit-learn, Matplotlib e Seaborn.</footer>
+</main>
+
+<script>
+  // Scrollspy: marca no menu a última seção que passou do topo da janela.
+  const links = [...document.querySelectorAll('.sidebar nav a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href')));
+
+  function spy() {
+    let current = -1;
+    sections.forEach((section, i) => {
+      if (section.getBoundingClientRect().top <= window.innerHeight * 0.3) current = i;
+    });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+      current = sections.length - 1;
+    }
+    links.forEach((a, i) => a.classList.toggle('active', i === current));
+
+    // No celular o menu é horizontal: mantém o item ativo visível.
+    const nav = links[0].parentElement;
+    if (current >= 0 && nav.scrollWidth > nav.clientWidth) {
+      const a = links[current];
+      nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+    }
+  }
+
+  addEventListener('scroll', spy, { passive: true });
+  addEventListener('resize', spy);
+  spy();
+</script>
+</body>
+</html>
