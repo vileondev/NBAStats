@@ -26,7 +26,9 @@ from sklearn.model_selection import train_test_split
 
 BASE_DIR = Path(__file__).resolve().parent
 CSV_PATH = BASE_DIR / "stats_times_regular_final.csv"
-PLOTS_DIR = BASE_DIR / "static" / "plots"
+# A Vercel serve public/** pela CDN; localmente o próprio Flask serve esta pasta.
+STATIC_DIR = BASE_DIR / "public" / "static"
+PLOTS_DIR = STATIC_DIR / "plots"
 
 TARGET = "PTS"
 FEATURES = ["FGA", "FG_PCT", "FG3A", "FTA", "AST", "REB", "TOV"]
@@ -373,7 +375,7 @@ def build_report():
     }
 
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="/static")
 app.jinja_env.filters["br"] = br
 REPORT = build_report()
 

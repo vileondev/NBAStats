@@ -23,7 +23,8 @@ projeto-nba-regressao/
 ├── app.py                        # Servidor Flask, pipeline de ML e geração dos plots
 ├── requirements.txt              # Dependências do projeto
 ├── stats_times_regular_final.csv # Base de dados original
-├── static/
+├── vercel.json                   # Preset Flask para o deploy
+├── public/static/                # Servido em /static (CDN na Vercel)
 │   ├── css/
 │   │   └── style.css             # Estilização do relatório web contínuo
 │   └── plots/                    # Gráficos PNG gerados automaticamente via Matplotlib/Seaborn
@@ -113,6 +114,6 @@ Responder de forma clara, objetiva e embasada nos números calculados às **7 pe
 ---
 
 ## 6. Diretrizes de Código e Design (`app.py`, `index.html`, `style.css`)
-* **Geração Automática e Idempotente de Gráficos:** Ao iniciar `app.py` (ou via função `ensure_plots()`), o pipeline executa os cálculos, salva todos os `.png` em `static/plots/` com `dpi=150` e `bbox_inches='tight'`, e injeta os dicionários de métricas, tabelas e equações diretamente no `render_template('index.html', ...)`. Nenhuma métrica deve ser *hardcoded* no HTML — tudo deve vir do processamento real do Pandas/Scikit-learn.
+* **Geração Automática e Idempotente de Gráficos:** Ao iniciar `app.py` (ou via função `ensure_plots()`), o pipeline executa os cálculos, salva todos os `.png` em `public/static/plots/` com `dpi=150` e `bbox_inches='tight'`, e injeta os dicionários de métricas, tabelas e equações diretamente no `render_template('index.html', ...)`. Nenhuma métrica deve ser *hardcoded* no HTML — tudo deve vir do processamento real do Pandas/Scikit-learn.
 * **Identidade Visual:** Paleta inspirada em análise esportiva moderna (fundo claro limpo `#F8FAFC`, cards brancos `#FFFFFF` com bordas sutis `#E2E8F0`, azul marinho NBA `#1D428A` e destaque vermelho/laranja quadra `#C8102E`), tipografia legível (`Inter` / `JetBrains Mono` para equações e métricas).
 * **Navegação Contínua:** Barra lateral fixa à esquerda com links âncora (`#etapa-1` a `#etapa-7`) destacando a seção ativa durante a rolagem (*scrollspy* leve em JS vanilla) e botão de impressão/exportação PDF (`window.print()`) bem formatado via `@media print`.
